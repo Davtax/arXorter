@@ -117,6 +117,30 @@ def update_with_the_gui(qapp) -> tuple[updater.Release, Path]:
     return release, installed[0]
 
 
+@pytest.fixture(scope='module', autouse=True)
+def github_token():
+    """
+    The requests to the GitHub API are authenticated with $GITHUB_TOKEN, if set (as in CI): without it, the hosted
+    runners share the limit of 60 requests per hour and the tests fail with "Too many requests". Only in the tests:
+    the programs never send a token.
+    """
+    token = os.environ.get('GITHUB_TOKEN')
+    if not token:
+        yield
+        return
+
+    get = updater.requests.get
+
+    def authenticated_get(url, *args, **kwargs):
+        if str(url).startswith('https://api.github.com/'):
+            kwargs['headers'] = {**(kwargs.get('headers') or {}), 'Authorization': f'Bearer {token}'}
+        return get(url, *args, **kwargs)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(updater.requests, 'get', authenticated_get)
+        yield
+
+
 @pytest.fixture(scope='module')
 def latest() -> dict:
     return updater.latest_release()

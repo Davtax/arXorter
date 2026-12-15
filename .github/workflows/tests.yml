@@ -107,6 +107,8 @@ jobs:
 
       - name: Tests against the arXiv and GitHub servers
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        env:  # Authenticated GitHub API requests: the runners share the anonymous limit (60 requests per hour)
+          GITHUB_TOKEN: ${{ github.token }}
         run: pytest -m network --no-cov
 
       - name: Coverage summary
