@@ -1,0 +1,37 @@
+name: Sync dev with main
+
+# After a pull request into main is merged (a release), dev gets the merge commit, so the next pull request starts from
+# main. A fast-forward if dev has nothing new, a merge commit otherwise. If they conflict, the job fails and the merge is
+# done by hand. The push uses the token of the workflow, so it does not start other workflows.
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Merge main into dev
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write  # To push to dev
+    steps:
+      - name: Checkout dev
+        uses: actions/checkout@v7
+        with:
+          ref: dev
+          fetch-depth: 0
+
+      - name: Merge main into dev and push
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git merge --ff-only origin/main || git merge --no-edit origin/main
+          git push origin dev
