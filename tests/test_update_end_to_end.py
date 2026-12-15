@@ -6,6 +6,7 @@ The updates go through the same code as the programs: the update step of the com
 checker and installer of the GUI. They download the real release assets (tens of MB), so they only run with
 `pytest -m network`.
 """
+import contextlib
 import os
 import plistlib
 import subprocess
@@ -114,6 +115,30 @@ def update_with_the_gui(qapp) -> tuple[updater.Release, Path]:
     assert not failed, failed[0]
     assert received[-1] == release.size  # The download went to the end, checked against the size and checksum
     return release, installed[0]
+
+
+@pytest.fixture(scope='module', autouse=True)
+def github_token():
+    """
+    The requests to the GitHub API are authenticated with $GITHUB_TOKEN, if set (as in CI): without it, the hosted
+    runners share the limit of 60 requests per hour and the tests fail with "Too many requests". Only in the tests:
+    the programs never send a token.
+    """
+    token = os.environ.get('GITHUB_TOKEN')
+    if not token:
+        yield
+        return
+
+    get = updater.requests.get
+
+    def authenticated_get(url, *args, **kwargs):
+        if str(url).startswith('https://api.github.com/'):
+            kwargs['headers'] = {**(kwargs.get('headers') or {}), 'Authorization': f'Bearer {token}'}
+        return get(url, *args, **kwargs)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(updater.requests, 'get', authenticated_get)
+        yield
 
 
 @pytest.fixture(scope='module')
@@ -284,6 +309,14 @@ def running_pids(program: Path) -> list[int]:
         result = subprocess.run(['tasklist', '/FI', f'IMAGENAME eq {name}', '/FO', 'CSV', '/NH'], capture_output=True,
                                 text=True)
         return [int(line.split('","')[1]) for line in result.stdout.splitlines() if line.startswith(f'"{name}"')]
+
+    if sys.platform == 'linux':  # Not ps, which writes the non-ASCII characters of the path as ? in the C locale
+        pids = []
+        for process in Path('/proc').iterdir():
+            with contextlib.suppress(OSError):  # Not a process, finished, or of another user
+                if process.name.isdigit() and (process / 'exe').resolve(strict=True) == executable(program).resolve():
+                    pids.append(int(process.name))
+        return pids
 
     # Compared in the same Unicode form: macOS may write the non-ASCII characters of the path decomposed
     target = unicodedata.normalize('NFC', str(executable(program)))
